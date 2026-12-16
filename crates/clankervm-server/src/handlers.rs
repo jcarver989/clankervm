@@ -96,12 +96,13 @@ pub(crate) async fn resume(
     Ok(Json(StatusBody { status: "resumed" }))
 }
 
-pub(crate) async fn terminate(State(state): State<Arc<HookServerState>>) -> Json<StatusBody> {
-    state.begin_shutdown();
-    state.wait_for_completion().await;
-    Json(StatusBody {
+pub(crate) async fn terminate(
+    State(state): State<Arc<HookServerState>>,
+) -> Result<Json<StatusBody>, ApiError> {
+    state.terminate().await?;
+    Ok(Json(StatusBody {
         status: "terminating",
-    })
+    }))
 }
 
 pub(crate) async fn not_found() -> Response {

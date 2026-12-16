@@ -28,6 +28,7 @@ async fn sigterm_gracefully_stops_the_run_process_group_without_logging_secrets(
     let script = RunScriptBuilder::new("run-command").build();
     let server = TestServerBuilder::new()
         .terminate_grace_period(Duration::from_secs(2))
+        .terminate_command(json!({"command": "/bin/false"}))
         .start_process();
     server.wait_until_ready().await;
 

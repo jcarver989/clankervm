@@ -42,6 +42,14 @@ pub struct HookServerArgs {
     #[arg(long, env = "CLANKERVM_VALIDATE_HOOK_PAYLOAD", hide_env_values = true)]
     pub validate_hook_payload: Option<String>,
 
+    #[arg(
+        long,
+        env = "CLANKERVM_TERMINATE_HOOK_PAYLOAD",
+        hide_env_values = true,
+        help = "Command JSON to run after the run command stops on final termination"
+    )]
+    pub terminate_hook_payload: Option<String>,
+
     /// Seconds to wait after SIGTERM before killing the run command.
     #[arg(
         long,
@@ -73,6 +81,12 @@ pub async fn run(args: HookServerArgs) -> Result<(), HookServerError> {
         let command =
             serde_json::from_str(&payload).map_err(|_| HookServerError::InvalidValidatePayload)?;
         server = server.with_validate_command(command);
+    }
+
+    if let Some(payload) = args.terminate_hook_payload {
+        let command =
+            serde_json::from_str(&payload).map_err(|_| HookServerError::InvalidTerminatePayload)?;
+        server = server.with_terminate_command(command);
     }
 
     let listener = TcpListener::bind(args.port)
