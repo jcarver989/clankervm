@@ -1,6 +1,6 @@
 [package]
 name = "clankervm-sigv4-proxy"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 description = "HTTP proxy that signs requests for AWS endpoints with SigV4 in AWS Lambda MicroVMs"
