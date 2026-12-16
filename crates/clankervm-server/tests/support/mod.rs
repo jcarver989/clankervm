@@ -25,6 +25,7 @@ pub(crate) struct TestServerBuilder {
     terminate_grace_period: Duration,
     ready_payload: Option<Value>,
     validate_payload: Option<Value>,
+    terminate_payload: Option<Value>,
 }
 
 impl TestServerBuilder {
@@ -33,6 +34,7 @@ impl TestServerBuilder {
             terminate_grace_period: Duration::from_millis(100),
             ready_payload: None,
             validate_payload: None,
+            terminate_payload: None,
         }
     }
 
@@ -51,6 +53,11 @@ impl TestServerBuilder {
         self
     }
 
+    pub(crate) fn terminate_command(mut self, payload: Value) -> Self {
+        self.terminate_payload = Some(payload);
+        self
+    }
+
     pub(crate) async fn start(self) -> TestServer {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -60,6 +67,9 @@ impl TestServerBuilder {
         }
         if let Some(payload) = self.validate_payload {
             server = server.with_validate_command(serde_json::from_value(payload).unwrap());
+        }
+        if let Some(payload) = self.terminate_payload {
+            server = server.with_terminate_command(serde_json::from_value(payload).unwrap());
         }
         let join = tokio::spawn(server.serve(listener));
         TestServer {
@@ -82,6 +92,10 @@ impl TestServerBuilder {
         let mut command = Command::new(env!("CARGO_BIN_EXE_clankervm-server"));
         command.env_remove("CLANKERVM_READY_HOOK_PAYLOAD");
         command.env_remove("CLANKERVM_VALIDATE_HOOK_PAYLOAD");
+        command.env_remove("CLANKERVM_TERMINATE_HOOK_PAYLOAD");
+        if let Some(payload) = self.terminate_payload {
+            command.env("CLANKERVM_TERMINATE_HOOK_PAYLOAD", payload.to_string());
+        }
         if let Some(payload) = self.validate_payload {
             command.env("CLANKERVM_VALIDATE_HOOK_PAYLOAD", payload.to_string());
         }

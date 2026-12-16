@@ -21,6 +21,8 @@ pub(crate) struct HookServerState {
     initializing: Mutex<bool>,
     cancellation: CancellationToken,
     terminate_grace_period: Duration,
+    terminate_command: Option<RunHookPayload>,
+    terminate_requested: AtomicBool,
     completion: watch::Sender<bool>,
     result: Mutex<Option<Result<(), HookServerError>>>,
 }
@@ -53,7 +55,10 @@ enum Validation {
 }
 
 impl HookServerState {
-    pub(crate) fn new(terminate_grace_period: Duration) -> Arc<Self> {
+    pub(crate) fn new(
+        terminate_grace_period: Duration,
+        terminate_command: Option<RunHookPayload>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             run_available: AtomicBool::new(true),
             lifecycle: OnceLock::new(),
@@ -62,6 +67,8 @@ impl HookServerState {
             initializing: Mutex::new(false),
             cancellation: CancellationToken::new(),
             terminate_grace_period,
+            terminate_command,
+            terminate_requested: AtomicBool::new(false),
             completion: watch::channel(false).0,
             result: Mutex::new(None),
         })
@@ -187,22 +194,26 @@ impl HookServerState {
         // outlives the commands they start.
         let standby = payload.is_none();
         let mut suspended = false;
-        loop {
+        let result = loop {
             select! {
+                biased;
+                () = self.cancellation.cancelled() => {
+                    break match running.take() {
+                        Some(command) => command.stop().await,
+                        None => Ok(()),
+                    };
+                }
                 result = async { (&mut running.as_mut().expect("guarded").exited).await },
                     if running.is_some() =>
                 {
                     let result = result.expect("command task panicked");
-                    if !standby || self.cancellation.is_cancelled() {
-                        return self.finish(result);
+                    if !standby {
+                        break result;
                     }
                     if let Err(error) = result {
                         warn!(%error, "run command stopped");
                     }
                     running = None;
-                }
-                () = self.cancellation.cancelled(), if running.is_none() => {
-                    return self.finish(Ok(()));
                 }
                 Some((event, reply)) = messages.recv() => {
                     let result = match event {
@@ -241,15 +252,52 @@ impl HookServerState {
                     }));
                 }
             }
-        }
+        };
+        drop(messages);
+        let result = if self.terminate_requested.load(Ordering::Acquire)
+            && let Some(command) = &self.terminate_command
+        {
+            let hook = self
+                .run_terminate(command.clone(), microvm_id, payload)
+                .await;
+            result.and(hook.map_err(|error| HookServerError::Terminate(Box::new(error))))
+        } else {
+            result
+        };
+        self.finish(result);
+    }
+
+    async fn run_terminate(
+        &self,
+        hook: RunHookPayload,
+        microvm_id: String,
+        run: Option<RunHookPayload>,
+    ) -> Result<(), HookServerError> {
+        let (command, args, overrides) = hook.into_parts();
+        let mut environment = run.map_or_default(|payload| payload.into_parts().2);
+        environment.extend(overrides);
+        environment.insert(MICROVM_ID.to_owned(), microvm_id);
+        Command::spawn(command, args, environment, self.terminate_grace_period)?
+            .wait(CancellationToken::new())
+            .await
     }
 
     fn spawn(&self, payload: &RunHookPayload) -> Result<Running, HookServerError> {
         let (command, args, environment) = payload.clone().into_parts();
         let command = Command::spawn(command, args, environment, self.terminate_grace_period)?;
-        let stop = self.cancellation.child_token();
+        let stop = CancellationToken::new();
         let exited = tokio::spawn(command.wait(stop.clone()));
         Ok(Running { stop, exited })
+    }
+
+    pub(crate) async fn terminate(&self) -> Result<(), ApiError> {
+        self.terminate_requested.store(true, Ordering::Release);
+        self.begin_shutdown();
+        self.wait_for_completion().await;
+        match self.result.lock().expect("completion result lock").as_ref() {
+            Some(Err(error)) => Err(ApiError::command(error)),
+            _ => Ok(()),
+        }
     }
 
     pub(crate) fn begin_shutdown(&self) {

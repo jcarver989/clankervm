@@ -99,6 +99,26 @@ Use it to exercise snapshot retrieval and verify restore behavior, not to seed f
 for future runs. Its configuration is persisted in the image: use secret references,
 not secret values, just as for initialization.
 
+## Final termination
+
+Configure `[microvm.image.hooks.terminate]` with the CLI, or set
+`CLANKERVM_TERMINATE_HOOK_PAYLOAD` or `--terminate-hook-payload` to the same JSON shape
+as the run payload. Without a command, the server just stops the run as usual.
+
+After `/run` (including a run in standby), `POST /terminate` waits for the current
+process group to stop, then runs the command once before replying. Concurrent requests
+share the result. A suspended MicroVM runs the command without restarting the workload.
+Initialization, validation, suspend, restart, ordinary child exit and OS shutdown signals
+do not trigger the command.
+
+The command inherits the server environment plus the most recent run or restart payload's
+environment, not changes made inside the child. Its own environment takes precedence except
+for `AWS_LAMBDA_MICROVM_ID`, which the server sets. Use a trusted executable and supply
+per-run credentials at runtime, not in the image. A failed command returns HTTP 500 and
+stops the server with an error; the server does not retry it. AWS's termination deadline
+covers both process shutdown (default grace period `20s`) and the hook. Keep the command
+short and make external notifications idempotent. Abrupt VM loss can bypass the hook.
+
 ## Recipes
 
 ### Secrets

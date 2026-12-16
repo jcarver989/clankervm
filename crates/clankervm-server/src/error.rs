@@ -11,6 +11,10 @@ pub enum HookServerError {
     InvalidReadyPayload,
     #[error("invalid validate hook payload")]
     InvalidValidatePayload,
+    #[error("invalid terminate hook payload")]
+    InvalidTerminatePayload,
+    #[error("terminate hook failed: {0}")]
+    Terminate(#[source] Box<HookServerError>),
     #[error("failed to bind hook server: {0}")]
     Bind(#[source] io::Error),
     #[error("hook server failed: {0}")]
