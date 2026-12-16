@@ -541,6 +541,9 @@ fn push_sends_image_hook_commands_on_create_update_and_removal() {
         config.push_str("\n[microvm.image.hooks]\nvalidate-timeout = '7m'\n");
         if configured {
             config.push_str("\n[microvm.image.hooks.ready]\ncommand = ['echo', 'hello world']\nenvironment = ['WORKSPACE=/workspace/repo']\n[microvm.image.hooks.validate]\ncommand = ['echo', 'validate workspace']\nenvironment = ['WORKSPACE=/workspace/repo']\n");
+            config.push_str(
+                "\n[microvm.image.hooks.terminate]\ncommand = ['echo', 'final cleanup']\n",
+            );
         }
         write_config(directory.path(), &config);
         fs::write(directory.path().join("Dockerfile"), "FROM scratch\n").unwrap();
@@ -588,6 +591,13 @@ fn push_sends_image_hook_commands_on_create_update_and_removal() {
             assert_eq!(validate["environment"]["WORKSPACE"], "/workspace/repo");
             assert_eq!(validate["environment"]["AWS_REGION"], "us-east-1");
             assert_eq!(validate["environment"]["AWS_DEFAULT_REGION"], "us-east-1");
+            let terminate: Value = serde_json::from_str(
+                body["environmentVariables"]["CLANKERVM_TERMINATE_HOOK_PAYLOAD"]
+                    .as_str()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(terminate["args"], serde_json::json!(["final cleanup"]));
             assert_eq!(body["hooks"]["microvmImageHooks"]["validate"], "ENABLED");
             assert_eq!(
                 body["hooks"]["microvmImageHooks"]["validateTimeoutInSeconds"],

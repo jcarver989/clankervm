@@ -65,6 +65,9 @@ environment = ["WORKSPACE=/workspace/repo"]
 command = ["/usr/local/bin/check-workspace"]
 environment = ["WORKSPACE=/workspace/repo"]
 
+[microvm.image.hooks.terminate]
+command = ["/usr/local/bin/notify", "terminated"]
+
 [microvm.image.versions]
 max = 10
 wait-timeout = "1h"
@@ -187,6 +190,18 @@ changes are not saved back into the seed snapshot. The command inherits the serv
 user/working directory and receives the configured AWS region, just like `ready`.
 Do not put secrets in its configuration, which is stored with the image. Both the CLI
 and the image's server binary must support validation.
+
+### Run a command on final termination
+
+`microvm.image.hooks.terminate` uses the same command and environment format as `ready`.
+`push` stores it in `CLANKERVM_TERMINATE_HOOK_PAYLOAD` on the image. Leave credentials
+in the run payload, not the image. Upgrade the server binary in the image as well as the CLI.
+
+After a run has started, `/terminate` stops its process group before executing the command
+once, even if the MicroVM is already suspended. Suspension and restart alone never trigger it.
+The command receives the latest run environment, overridden by its own `environment` settings,
+and the actual `AWS_LAMBDA_MICROVM_ID`. Allow time for both shutdown and cleanup within
+`terminate-timeout` (default `30s`). See the [server lifecycle](../clankervm-server/README.md#final-termination).
 
 ### Restart the run command across suspension
 

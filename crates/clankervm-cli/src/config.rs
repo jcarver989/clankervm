@@ -29,8 +29,7 @@ pub(crate) struct ProjectConfig {
     pub connections: BTreeMap<String, ConnectionSettings>,
     pub image_busy_timeout: Option<Duration>,
     root: PathBuf,
-    ready: Option<ImageHookConfig>,
-    validate: Option<ImageHookConfig>,
+    hooks: HooksConfig,
 }
 
 #[derive(Debug, Deserialize)]
@@ -100,6 +99,7 @@ struct HooksConfig {
     port: Option<i32>,
     ready: Option<ImageHookConfig>,
     validate: Option<ImageHookConfig>,
+    terminate: Option<ImageHookConfig>,
     #[serde(with = "humantime_serde")]
     ready_timeout: Option<Duration>,
     #[serde(with = "humantime_serde")]
@@ -110,6 +110,25 @@ struct HooksConfig {
     suspend_timeout: Option<Duration>,
     #[serde(with = "humantime_serde")]
     terminate_timeout: Option<Duration>,
+}
+
+impl HooksConfig {
+    fn environment(&self, region: &str) -> Result<HashMap<String, String>, ClankerError> {
+        let mut environment = HashMap::new();
+        for (name, command) in [
+            ("ready", &self.ready),
+            ("validate", &self.validate),
+            ("terminate", &self.terminate),
+        ] {
+            if let Some(command) = command {
+                environment.insert(
+                    format!("CLANKERVM_{}_HOOK_PAYLOAD", name.to_ascii_uppercase()),
+                    command.payload(region, name)?,
+                );
+            }
+        }
+        Ok(environment)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -233,12 +252,7 @@ impl TryFrom<ProjectFile> for ProjectConfig {
         for connection in run.connect.values() {
             connection.validate()?;
         }
-        if let Some(ready) = &image.hooks.ready {
-            ready.payload(&file.aws.region, "ready")?;
-        }
-        if let Some(validate) = &image.hooks.validate {
-            validate.payload(&file.aws.region, "validate")?;
-        }
+        image.hooks.environment(&file.aws.region)?;
         Ok(Self {
             aws: file.aws,
             name: file.microvm.name,
@@ -290,8 +304,7 @@ impl TryFrom<ProjectFile> for ProjectConfig {
             connections: run.connect,
             image_busy_timeout: image.busy_timeout,
             root: PathBuf::new(),
-            ready: image.hooks.ready,
-            validate: image.hooks.validate,
+            hooks: image.hooks,
         })
     }
 }
@@ -386,8 +399,8 @@ impl ProjectConfig {
             resources: image_resources(settings)?,
             capabilities: settings.capabilities()?,
             egress_network_connector: Arn::network_connector(region, settings.egress())?,
-            hooks: image_hooks(settings, self.validate.is_some()),
-            environment_variables: self.image_environment()?,
+            hooks: image_hooks(settings, self.hooks.validate.is_some()),
+            environment_variables: self.hooks.environment(region)?,
         };
         configuration.description = format!(
             "Bundle {bundle_digest} configuration {}",
@@ -401,23 +414,6 @@ impl ProjectConfig {
             tags: settings.tags()?,
             configuration,
         })
-    }
-
-    fn image_environment(&self) -> Result<HashMap<String, String>, ClankerError> {
-        let mut environment = HashMap::new();
-        if let Some(ready) = &self.ready {
-            environment.insert(
-                "CLANKERVM_READY_HOOK_PAYLOAD".into(),
-                ready.payload(&self.aws.region, "ready")?,
-            );
-        }
-        if let Some(validate) = &self.validate {
-            environment.insert(
-                "CLANKERVM_VALIDATE_HOOK_PAYLOAD".into(),
-                validate.payload(&self.aws.region, "validate")?,
-            );
-        }
-        Ok(environment)
     }
 
     fn version(&self, release: Option<&str>) -> Result<Option<String>, ClankerError> {
@@ -592,13 +588,14 @@ iam-role = "arn:aws:iam::123456789012:role/run"
         for (hook, variable) in [
             ("ready", "CLANKERVM_READY_HOOK_PAYLOAD"),
             ("validate", "CLANKERVM_VALIDATE_HOOK_PAYLOAD"),
+            ("terminate", "CLANKERVM_TERMINATE_HOOK_PAYLOAD"),
         ] {
             let text = format!(
                 "{CONFIG}\n[microvm.image.hooks.{hook}]\ncommand = ['echo', 'hello world']\nenvironment = ['EMPTY=', 'VALUE=a=b', 'AWS_REGION=ignored']"
             );
             let mut config: ProjectConfig = toml::from_str(&text).unwrap();
             config.aws.region = "us-west-2".into();
-            let environment = config.image_environment().unwrap();
+            let environment = config.hooks.environment(&config.aws.region).unwrap();
             let payload: Value = serde_json::from_str(&environment[variable]).unwrap();
             assert_eq!(payload["command"], "echo");
             assert_eq!(payload["args"], serde_json::json!(["hello world"]));
@@ -608,7 +605,13 @@ iam-role = "arn:aws:iam::123456789012:role/run"
             assert_eq!(payload["environment"]["AWS_DEFAULT_REGION"], "us-west-2");
         }
         let default: ProjectConfig = toml::from_str(CONFIG).unwrap();
-        assert!(default.image_environment().unwrap().is_empty());
+        assert!(
+            default
+                .hooks
+                .environment(&default.aws.region)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -625,7 +628,7 @@ iam-role = "arn:aws:iam::123456789012:role/run"
             "command = ['echo']\nenvironment = [\"KEY=bad\\u0000value\"]".into(),
             format!("command = ['echo', '{}']", "x".repeat(4096)),
         ] {
-            for hook in ["ready", "validate"] {
+            for hook in ["ready", "validate", "terminate"] {
                 let text = format!("{CONFIG}\n[microvm.image.hooks.{hook}]\n{fields}");
                 assert!(
                     toml::from_str::<ProjectConfig>(&text).is_err(),
