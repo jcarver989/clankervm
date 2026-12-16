@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/jcarver989/clankervm/compare/clankervm-server-v0.1.7...clankervm-server-v0.2.0) - 2026-12-16
+
+### Added
+
+- support a final MicroVM termination hook ([#34](https://github.com/jcarver989/clankervm/pull/34))
+
 ## [0.1.7](https://github.com/jcarver989/clankervm/compare/clankervm-server-v0.1.6...clankervm-server-v0.1.7) - 2026-11-17
 
 ### Other
